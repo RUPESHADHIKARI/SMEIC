@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.tailwindcss.com/3.4.17" integrity="sha384-igm5BeiBt36UU4gqwWS7imYmelpTsZlQ45FZf+XBn9MuJbn4nQr7yx1yFydocC/K" crossorigin="anonymous"></script>
     <link rel="stylesheet" href="<?= e(url('assets/css/style.css')) ?>">
     <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
 </head>
@@ -39,13 +39,6 @@
                 <div class="bg-red-50 text-red-700 text-sm rounded-lg p-3 mb-4 border border-red-200 flex items-start gap-2">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                     <span><?= e($error) ?></span>
-                </div>
-            <?php endif; ?>
-
-            <?php if (!empty($needsHashReset)): ?>
-                <div class="bg-amber-50 text-amber-800 text-sm rounded-lg p-3 mb-4 border border-amber-300">
-                    ⚠️ Seeded password hashes look like placeholders.
-                    <a href="<?= e(url('generate_hashes.php')) ?>" class="font-semibold underline">Click here to fix in one click</a>
                 </div>
             <?php endif; ?>
 

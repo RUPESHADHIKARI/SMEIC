@@ -10,8 +10,8 @@ class AdminController
 
         $totalStudents = (int)$pdo->query("SELECT COUNT(*) FROM students WHERE is_deleted=0")->fetchColumn();
         $ordersToday    = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE DATE(created_at)=CURDATE()")->fetchColumn();
-        $revenueAllTime = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status IN ('picked_up','ready','preparing','accepted')")->fetchColumn();
-        $revenueMonth   = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status IN ('picked_up','ready','preparing','accepted') AND MONTH(created_at)=MONTH(CURDATE()) AND YEAR(created_at)=YEAR(CURDATE())")->fetchColumn();
+        $revenueAllTime = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status='picked_up'")->fetchColumn();
+        $revenueMonth   = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status='picked_up' AND MONTH(created_at)=MONTH(CURDATE()) AND YEAR(created_at)=YEAR(CURDATE())")->fetchColumn();
         $pendingOrders  = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE status='pending'")->fetchColumn();
 
         // Weekly orders (last 7 days)
@@ -31,7 +31,7 @@ class AdminController
         for ($i = 5; $i >= 0; $i--) {
             $month = date('Y-m', strtotime("-$i months"));
             $revLabels[] = date('M', strtotime($month . '-01'));
-            $stmt = $pdo->prepare("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status IN ('picked_up','ready','preparing','accepted') AND DATE_FORMAT(created_at,'%Y-%m')=?");
+            $stmt = $pdo->prepare("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status='picked_up' AND DATE_FORMAT(created_at,'%Y-%m')=?");
             $stmt->execute([$month]);
             $revValues[] = (float)$stmt->fetchColumn();
         }
@@ -64,7 +64,7 @@ class AdminController
                     type: 'line',
                     data: {
                         labels: " . json_encode($revLabels) . ",
-                        datasets: [{ label: 'Revenue (₹)', data: " . json_encode($revValues) . ", borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', tension: 0.3, fill: true }]
+                        datasets: [{ label: 'Revenue (Rs.)', data: " . json_encode($revValues) . ", borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', tension: 0.3, fill: true }]
                     },
                     options: { responsive: true }
                 });
@@ -394,7 +394,7 @@ class AdminController
         require_role(['admin']);
         $pdo = db();
         $ordersCount = (int)$pdo->query("SELECT COUNT(*) FROM orders")->fetchColumn();
-        $revenue     = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status IN ('picked_up','ready','preparing','accepted')")->fetchColumn();
+        $revenue     = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status='picked_up'")->fetchColumn();
         $txCount     = (int)$pdo->query("SELECT COUNT(*) FROM transactions")->fetchColumn();
         $studentsCount = (int)$pdo->query("SELECT COUNT(*) FROM students WHERE is_deleted=0")->fetchColumn();
 

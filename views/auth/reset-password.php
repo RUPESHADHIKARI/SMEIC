@@ -19,11 +19,11 @@
                     <input type="hidden" name="token" value="<?= e($token) ?>">
                     <div>
                         <label class="form-label">New Password</label>
-                        <input type="password" name="new_password" class="form-input" minlength="6" required>
+                        <input type="password" name="new_password" class="form-input" minlength="12" required>
                     </div>
                     <div>
                         <label class="form-label">Confirm New Password</label>
-                        <input type="password" name="confirm_password" class="form-input" minlength="6" required>
+                        <input type="password" name="confirm_password" class="form-input" minlength="12" required>
                     </div>
                     <button type="submit" class="btn btn-primary w-full !py-3">Reset password</button>
                 </form>

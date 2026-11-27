@@ -1,9 +1,14 @@
-# Root .htaccess — minimal, no rewrite to avoid loops.
-# Just block direct access to private dirs; users go to /SMEIC/public/ for the app.
+# Keep the project root out of the web root where possible. These rules are
+# defense in depth for Apache deployments that expose the repository directory.
 DirectoryIndex public/index.php
-
-# Block direct access to private directories
-RedirectMatch 403 ^/SMEIC/(config|controllers|models|logs|exports|vendor|scripts)/.*$
-
-# Disable directory listing
 Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule (^|/)\.env(?:\..*)?$ - [F,L,NC]
+    RewriteRule (^|/)\.git(?:/|$) - [F,L,NC]
+    RewriteRule (^|/)\.gitignore$ - [F,L,NC]
+    RewriteRule (^|/)(config|controllers|database|exports|logs|scripts|vendor)(?:/|$) - [F,L,NC]
+    RewriteRule \.(?:env|sql|log|md|txt|ini|ya?ml|lock)$ - [F,L,NC]
+    RewriteRule ^(?:composer\.json|composer\.lock|README\.md|backend\.txt)$ - [F,L,NC]
+</IfModule>

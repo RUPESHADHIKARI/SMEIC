@@ -1,7 +1,6 @@
 <?php
 $user = current_user();
 $flashes = flash_get();
-send_security_headers();
 $notifHref = '';
 if ($user) {
     if ($user['role'] === 'student') $notifHref = url('index.php?action=student/notifications');
@@ -17,9 +16,9 @@ if ($user) {
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.tailwindcss.com/3.4.17" integrity="sha384-igm5BeiBt36UU4gqwWS7imYmelpTsZlQ45FZf+XBn9MuJbn4nQr7yx1yFydocC/K" crossorigin="anonymous"></script>
     <link rel="stylesheet" href="<?= e(url('assets/css/style.css')) ?>">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous" defer></script>
     <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
 </head>
 <body class="app-shell"<?= $user ? ' data-user-id="' . e($user['user_id']) . '" data-user-type="' . e($user['role']) . '"' : '' ?>>

@@ -9,6 +9,9 @@ if (session_status() === PHP_SESSION_NONE) {
     require_once dirname(__DIR__, 2) . '/config/functions.php';
 }
 
+send_security_headers();
+validate_runtime_configuration();
+
 // Force JSON output even on uncaught exceptions
 ini_set('display_errors', '0');
 set_exception_handler(function (Throwable $e) {

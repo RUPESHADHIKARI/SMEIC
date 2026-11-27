@@ -249,23 +249,6 @@ class StudentController
         render_with_layout('student/order-tracking', compact('pageTitle', 'order', 'items'));
     }
 
-    public function markPickedUp(): void
-    {
-        require_role(['student']);
-        if (!csrf_check()) { flash_set('error', 'Invalid CSRF token.'); redirect(url('index.php?action=student/orders')); }
-        $pdo = db();
-        $id = (int)($_POST['order_id'] ?? 0);
-        $stmt = $pdo->prepare("SELECT * FROM orders WHERE id=? AND student_id=?");
-        $stmt->execute([$id, $_SESSION['user_id']]);
-        $o = $stmt->fetch();
-        if (!$o) { flash_set('error', 'Order not found.'); redirect(url('index.php?action=student/orders')); }
-        if ($o['status'] !== 'ready') { flash_set('error', 'Order is not ready for pickup.'); redirect(url('index.php?action=student/orders')); }
-        $pdo->prepare("UPDATE orders SET status='picked_up', picked_up_at=NOW(), updated_at=NOW() WHERE id=?")
-            ->execute([$id]);
-        flash_set('success', 'Thanks! Order marked as picked up.');
-        redirect(url('index.php?action=student/order-tracking&id=' . $id));
-    }
-
     public function transactions(): void
     {
         $stu = $this->loadStudent();
@@ -344,10 +327,20 @@ class StudentController
                 $rating = (int)($_POST['rating'] ?? 0);
                 $comment = clean_str($_POST['comment'] ?? '');
                 if ($rating < 1 || $rating > 5) { $msg = 'Rating must be 1-5.'; }
+                elseif ($oid < 0) { $msg = 'Select a valid order.'; }
                 else {
-                    $pdo->prepare("INSERT INTO feedback (student_id, order_id, rating, comment) VALUES (?,?,?,?)")
-                        ->execute([$stu['id'], $oid ?: null, $rating, $comment]);
-                    $msg = 'Thank you for your feedback!';
+                    if ($oid > 0) {
+                        $ownedOrder = $pdo->prepare("SELECT id FROM orders WHERE id=? AND student_id=? AND status='picked_up'");
+                        $ownedOrder->execute([$oid, $stu['id']]);
+                        if (!$ownedOrder->fetchColumn()) {
+                            $msg = 'Select one of your completed orders.';
+                        }
+                    }
+                    if ($msg === '') {
+                        $pdo->prepare("INSERT INTO feedback (student_id, order_id, rating, comment) VALUES (?,?,?,?)")
+                            ->execute([$stu['id'], $oid ?: null, $rating, $comment]);
+                        $msg = 'Thank you for your feedback!';
+                    }
                 }
             }
         }

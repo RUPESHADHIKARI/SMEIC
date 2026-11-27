@@ -9,7 +9,7 @@
                     </div>
                     <div>
                         <div class="text-base"><?= !empty($forced) ? 'Set your new password' : 'Change your password' ?></div>
-                        <div class="text-xs text-slate-500 font-normal">Must be at least 6 characters</div>
+                        <div class="text-xs text-slate-500 font-normal">Must be at least 12 characters</div>
                     </div>
                 </div>
             </div>
@@ -28,11 +28,11 @@
                     </div>
                     <div>
                         <label class="form-label">New Password</label>
-                        <input type="password" name="new_password" class="form-input" minlength="6" required>
+                        <input type="password" name="new_password" class="form-input" minlength="12" required>
                     </div>
                     <div>
                         <label class="form-label">Confirm New Password</label>
-                        <input type="password" name="confirm_password" class="form-input" minlength="6" required>
+                        <input type="password" name="confirm_password" class="form-input" minlength="12" required>
                     </div>
                     <button type="submit" class="btn btn-primary w-full !py-3 text-base">
                         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>

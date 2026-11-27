@@ -1,14 +1,14 @@
 <?php
-// PDO database connection (singleton). Configured for XAMPP defaults.
+// PDO database connection (singleton). XAMPP fallbacks are development-only.
 
 function db(): PDO
 {
     static $pdo = null;
     if ($pdo === null) {
-        $host = '127.0.0.1';
-        $dbname = 'smeic_canteen';
-        $user = 'root';
-        $pass = '';
+        $host = getenv('SMEIC_DB_HOST') ?: (APP_ENV === 'development' ? '127.0.0.1' : '');
+        $dbname = getenv('SMEIC_DB_NAME') ?: (APP_ENV === 'development' ? 'smeic_canteen' : '');
+        $user = getenv('SMEIC_DB_USER') ?: (APP_ENV === 'development' ? 'root' : '');
+        $pass = getenv('SMEIC_DB_PASS') ?: (APP_ENV === 'development' ? '' : '');
 
         $dsn = "mysql:host=$host;dbname=$dbname;charset=utf8mb4";
         $options = [
@@ -19,11 +19,13 @@ function db(): PDO
 
         try {
             $pdo = new PDO($dsn, $user, $pass, $options);
-            smeic_run_schema_migrations($pdo);
+            if (APP_ENV === 'development') {
+                smeic_run_schema_migrations($pdo);
+            }
         } catch (PDOException $e) {
             // Log error and show a friendly message
             $logDir = dirname(__DIR__) . '/logs/';
-            if (!is_dir($logDir)) { @mkdir($logDir, 0777, true); }
+            if (!is_dir($logDir)) { mkdir($logDir, 0750, true); }
             error_log('[' . date('Y-m-d H:i:s') . '] DB connect error: ' . $e->getMessage() . PHP_EOL, 3, $logDir . 'error.log');
             http_response_code(500);
             echo '<h2>Database connection failed</h2><p>Please ensure MySQL is running and the <code>smeic_canteen</code> database has been imported from <code>database.sql</code>.</p>';
@@ -126,8 +128,22 @@ function smeic_run_schema_migrations(PDO $pdo): void
     }
 
     try {
-        $pdo->prepare("UPDATE canteen_staff SET username = COALESCE(username, email), is_active = COALESCE(is_active, 1), role = COALESCE(role, 'staff'), can_verify_tokens = COALESCE(can_verify_tokens, 1), can_complete_orders = COALESCE(can_complete_orders, 1), can_view_pending_orders = COALESCE(can_view_pending_orders, 1)")->execute();
+        $stmt = $pdo->query("SHOW TABLES LIKE 'login_attempts'");
+        $checks['login_attempts'] = (bool)$stmt->fetch();
     } catch (Throwable $e) {
-        // ignore schema backfill issues on older installations
+        $checks['login_attempts'] = false;
     }
+    if (!$checks['login_attempts']) {
+        $pdo->exec("CREATE TABLE login_attempts (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            login_key VARCHAR(255) NOT NULL,
+            attempts INT NOT NULL DEFAULT 0,
+            first_attempt DATETIME NOT NULL,
+            last_attempt DATETIME NOT NULL,
+            UNIQUE KEY uniq_login_key (login_key),
+            INDEX idx_login_last (last_attempt)
+        ) ENGINE=InnoDB");
+    }
+
+    $pdo->prepare("UPDATE canteen_staff SET username = COALESCE(username, email), is_active = COALESCE(is_active, 1), role = COALESCE(role, 'staff'), can_verify_tokens = COALESCE(can_verify_tokens, 1), can_complete_orders = COALESCE(can_complete_orders, 1), can_view_pending_orders = COALESCE(can_view_pending_orders, 1)")->execute();
 }

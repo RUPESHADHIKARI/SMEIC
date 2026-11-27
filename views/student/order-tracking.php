@@ -91,14 +91,6 @@
                 ?>
             <?php endif; ?>
         <?php endif; ?>
-        <form method="post" action="<?= e(url('index.php?action=student/pickup')) ?>" class="mt-5">
-            <?= csrf_field() ?>
-            <input type="hidden" name="order_id" value="<?= e($order['id']) ?>">
-            <button class="btn btn-success !py-3 !px-6 text-base">
-                <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-                I have picked up the order
-            </button>
-        </form>
     </div>
 </div>
 <?php endif; ?>

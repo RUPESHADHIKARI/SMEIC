@@ -1,10 +1,9 @@
 -- ============================================================================
--- SMEIC School Canteen Management System - Database Schema + Seed
--- Run this file in MySQL (phpMyAdmin import is fine) before launching the app.
+-- SMEIC production-capable database schema (no demo accounts or sample data).
+-- Import once into an empty database. This script never drops an existing DB.
 -- ============================================================================
 
-DROP DATABASE IF EXISTS smeic_canteen;
-CREATE DATABASE smeic_canteen CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS smeic_canteen CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE smeic_canteen;
 
 -- ----------------------------------------------------------------------------
@@ -33,8 +32,14 @@ CREATE TABLE canteen_staff (
     full_name VARCHAR(150) NOT NULL,
     email VARCHAR(190) NOT NULL UNIQUE,
     phone VARCHAR(20) DEFAULT NULL,
+    username VARCHAR(50) DEFAULT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
     force_password_change TINYINT(1) NOT NULL DEFAULT 1,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    role ENUM('manager','staff') NOT NULL DEFAULT 'staff',
+    can_verify_tokens TINYINT(1) NOT NULL DEFAULT 1,
+    can_complete_orders TINYINT(1) NOT NULL DEFAULT 1,
+    can_view_pending_orders TINYINT(1) NOT NULL DEFAULT 1,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -162,6 +167,7 @@ CREATE TABLE orders (
     picked_up_at DATETIME DEFAULT NULL,
     cancelled_at DATETIME DEFAULT NULL,
     pickup_token VARCHAR(40) DEFAULT NULL,
+    token_generated_at DATETIME DEFAULT NULL,
     pickup_reminder_count INT NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -247,6 +253,42 @@ CREATE INDEX idx_pw_email ON password_resets(email);
 CREATE INDEX idx_pw_token ON password_resets(token);
 
 -- ----------------------------------------------------------------------------
+-- RATE LIMITS (login, password resets and pickup-token verification)
+-- ----------------------------------------------------------------------------
+CREATE TABLE login_attempts (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    login_key VARCHAR(255) NOT NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    first_attempt DATETIME NOT NULL,
+    last_attempt DATETIME NOT NULL,
+    UNIQUE KEY uniq_login_key (login_key),
+    INDEX idx_login_last (last_attempt)
+) ENGINE=InnoDB;
+
+CREATE TABLE token_verification_log (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    order_id INT DEFAULT NULL,
+    token VARCHAR(20) NOT NULL,
+    success TINYINT(1) NOT NULL DEFAULT 0,
+    staff_id INT DEFAULT NULL,
+    ip_address VARCHAR(45) DEFAULT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_tvlog_order (order_id),
+    INDEX idx_tvlog_token (token),
+    INDEX idx_tvlog_created (created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE staff_activity_log (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    staff_id INT NOT NULL,
+    action VARCHAR(120) NOT NULL,
+    details TEXT,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_staff_log_staff (staff_id),
+    INDEX idx_staff_log_created (created_at)
+) ENGINE=InnoDB;
+
+-- ----------------------------------------------------------------------------
 -- AUDIT LOGS
 -- ----------------------------------------------------------------------------
 CREATE TABLE audit_logs (
@@ -285,94 +327,4 @@ CREATE TABLE behavioral_scores (
     CONSTRAINT fk_bs_student FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
--- ============================================================================
--- SEED DATA
--- ============================================================================
-
--- Canteen staff
-INSERT INTO canteen_staff (id, full_name, email, phone, password, force_password_change)
-VALUES (1, 'Canteen Manager', 'canteen@canteen.com', '9000000000',
-        '$2y$10$5nZ1RkjA3L/Id5jKqLq1FOOQ0d2YKlO.OLjTk3CmrL/1qSrWkzS4i', 1);
-
--- Admin user (uses users table only; ref_id points to a placeholder admin row)
--- We treat admin as self-contained in users table.
-INSERT INTO users (id, role, ref_id, email, password, force_password_change, is_active)
-VALUES (1, 'admin', 1, 'admin@canteen.com',
-        '$2y$10$5nZ1RkjA3L/Id5jKqLq1FOOQ0d2YKlO.OLjTk3CmrL/1qSrWkzS4i', 1, 1);
-
--- Parents
-INSERT INTO parents (id, parent_id, full_name, email, phone, address, wallet_balance, password, force_password_change)
-VALUES
-(1, 'P10001', 'Ramesh Kumar', 'parent1@school.com', '9111111111', '12 Park Street', 500.00,
-    '$2y$10$5nZ1RkjA3L/Id5jKqLq1FOOQ0d2YKlO.OLjTk3CmrL/1qSrWkzS4i', 1),
-(2, 'P10002', 'Sunita Sharma', 'parent2@school.com', '9222222222', '45 Lake View', 750.00,
-    '$2y$10$5nZ1RkjA3L/Id5jKqLq1FOOQ0d2YKlO.OLjTk3CmrL/1qSrWkzS4i', 1);
-
--- Mirror parents into users table for unified auth
-INSERT INTO users (id, role, ref_id, email, password, force_password_change, is_active) VALUES
-(10, 'parent', 1, 'parent1@school.com', '$2y$10$5nZ1RkjA3L/Id5jKqLq1FOOQ0d2YKlO.OLjTk3CmrL/1qSrWkzS4i', 1, 1),
-(11, 'parent', 2, 'parent2@school.com', '$2y$10$5nZ1RkjA3L/Id5jKqLq1FOOQ0d2YKlO.OLjTk3CmrL/1qSrWkzS4i', 1, 1);
-
--- Mirror canteen staff into users for unified auth
-INSERT INTO users (id, role, ref_id, email, password, force_password_change, is_active) VALUES
-(20, 'canteen', 1, 'canteen@canteen.com', '$2y$10$5nZ1RkjA3L/Id5jKqLq1FOOQ0d2YKlO.OLjTk3CmrL/1qSrWkzS4i', 1, 1);
-
--- Students
-INSERT INTO students (id, student_id, full_name, class_name, roll_no, address, behavioral_score, parent_id, password, force_password_change)
-VALUES
-(1, 'S10001', 'Aarav Kumar', '10-A', '12', '12 Park Street', 95, 1,
-    '$2y$10$5nZ1RkjA3L/Id5jKqLq1FOOQ0d2YKlO.OLjTk3CmrL/1qSrWkzS4i', 1),
-(2, 'S10002', 'Diya Sharma', '9-B', '5', '45 Lake View', 98, 2,
-    '$2y$10$5nZ1RkjA3L/Id5jKqLq1FOOQ0d2YKlO.OLjTk3CmrL/1qSrWkzS4i', 1);
-
--- Student parent links
-INSERT INTO student_parent_links (student_id, parent_id, relationship) VALUES
-(1, 1, 'father'),
-(2, 2, 'mother');
-
--- Wallets
-INSERT INTO wallets (student_id, balance) VALUES
-(1, 250.00),
-(2, 180.00);
-
--- Menu items
-INSERT INTO menu_items (id, name, description, price, category, is_available) VALUES
-(1, 'Veg Pulao', 'Aromatic basmati rice with seasonal vegetables', 80.00, 'veg', 1),
-(2, 'Chicken Biryani', 'Spicy chicken biryani with raita', 140.00, 'nonveg', 1),
-(3, 'Paneer Butter Masala', 'Creamy paneer curry with 2 rotis', 110.00, 'veg', 1),
-(4, 'Masala Dosa', 'Crispy dosa with potato filling and chutney', 70.00, 'veg', 1),
-(5, 'Veg Burger', 'Loaded veg patty burger with fries', 90.00, 'snacks', 1),
-(6, 'Cold Coffee', 'Chilled coffee with ice cream', 60.00, 'drinks', 1),
-(7, 'Fresh Lime Soda', 'Refreshing lime soda - sweet or salt', 30.00, 'drinks', 1),
-(8, 'Samosa (2 pcs)', 'Crispy samosas with mint chutney', 25.00, 'snacks', 1),
-(9, 'Chocolate Brownie', 'Warm fudgy brownie', 50.00, 'desserts', 1),
-(10, 'Egg Fried Rice', 'Fried rice with scrambled egg', 100.00, 'nonveg', 1);
-
--- Active daily special
-INSERT INTO daily_specials (menu_item_id, special_date, expires_at, is_active, created_by) VALUES
-(4, CURDATE(), DATE_ADD(NOW(), INTERVAL 1 DAY), 1, 1);
-
--- Sample transactions (history)
-INSERT INTO transactions (user_id, user_type, amount, type, reference, balance_after) VALUES
-(1, 'parent', 500.00, 'credit', 'Wallet top-up by admin', 500.00),
-(1, 'parent', 250.00, 'debit', 'Transfer to S10001', 250.00),
-(1, 'student', 250.00, 'credit', 'Transfer from P10001', 250.00),
-(2, 'parent', 750.00, 'credit', 'Wallet top-up by admin', 750.00),
-(2, 'parent', 180.00, 'debit', 'Transfer to S10002', 570.00),
-(2, 'student', 180.00, 'credit', 'Transfer from P10002', 180.00);
-
--- Behavioral score history
-INSERT INTO behavioral_scores (student_id, score, reason, updated_by) VALUES
-(1, 95, 'Initial score', 1),
-(2, 98, 'Initial score', 1);
-
--- Sample parent preference
-INSERT INTO parent_preferences (parent_id, menu_item_id, preference_date, note) VALUES
-(1, 5, CURDATE(), 'Try the burger today — it is freshly prepared!');
-
--- The seeded password hash above is for 'Admin@123' (also reused for
--- Student@123, Parent@123, Canteen@123). The application will detect the
--- force_password_change=1 flag on first login and require a new password.
--- The hash is the bcrypt of 'Admin@123' generated by password_hash().
-
--- Done.
+-- Development sample accounts and data live in database/demo_seed.sql.

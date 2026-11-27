@@ -27,7 +27,7 @@
                     </div>
                     <button type="submit" class="btn btn-primary w-full !py-3">Send reset link</button>
                 </form>
-                <p class="text-xs text-slate-500 mt-3 text-center">In demo mode, reset emails are written to <code class="bg-slate-100 px-1 rounded">logs/mail.log</code></p>
+                <p class="text-xs text-slate-500 mt-3 text-center">Reset links are sent to the registered email address when the account exists.</p>
                 <p class="text-center mt-3"><a href="<?= e(url('index.php?action=login')) ?>" class="text-indigo-600 hover:underline text-sm">← Back to login</a></p>
             </div>
         </div>

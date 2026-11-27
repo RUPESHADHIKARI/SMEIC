@@ -12,8 +12,6 @@ class AuthController
         $role = $_GET['role'] ?? $_POST['role'] ?? '';
         $error = '';
         $identifier = '';
-        $needsHashReset = false;
-
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!csrf_check()) { $error = 'Invalid CSRF token. Please reload the page.'; }
             else {
@@ -26,14 +24,20 @@ class AuthController
                 } elseif ($identifier === '' || $password === '') {
                     $error = 'Please provide both login ID and password.';
                 } else {
+                    $accountKey = 'login-account|' . hash('sha256', strtolower($role . '|' . $identifier));
+                    $ipKey = 'login-ip|' . hash('sha256', (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+                    if (!consume_rate_limit($accountKey, LOGIN_ACCOUNT_MAX_ATTEMPTS, LOGIN_RATE_LIMIT_SECONDS)
+                        || !consume_rate_limit($ipKey, LOGIN_IP_MAX_ATTEMPTS, LOGIN_RATE_LIMIT_SECONDS)) {
+                        $error = 'Too many failed login attempts. Please try again in 15 minutes.';
+                        $this->loginView($role);
+                        return;
+                    }
                     [$ok, $user] = $this->authenticate($role, $identifier, $password);
                     if (!$ok) {
                         $error = 'Invalid login credentials.';
-                        // Detect un-seeded hash state and offer the reset script
-                        if ($this->isSeedHashState()) {
-                            $needsHashReset = true;
-                        }
                     } else {
+                        $this->clearFailedLogins($accountKey);
+                        $this->clearFailedLogins($ipKey);
                         // Successful login: regenerate session
                         session_regenerate_id(true);
                         $_SESSION['user_id']  = $user['user_id'];
@@ -55,25 +59,6 @@ class AuthController
 
         $pageTitle = 'Login';
         require dirname(__DIR__) . '/views/auth/login.php';
-    }
-
-    /**
-     * Detect the "just imported database.sql" state where the password hashes
-     * are placeholders. Used to offer a one-click fix from the login page.
-     */
-    private function isSeedHashState(): bool
-    {
-        try {
-            $pdo = db();
-            // The seed hash from database.sql starts with $2y$10$5nZ1RkjA3L
-            $row = $pdo->query("SELECT password FROM users WHERE email='admin@canteen.com' LIMIT 1")->fetch();
-            if ($row && str_starts_with((string)$row['password'], '$2y$10$5nZ1RkjA3L')) {
-                return true;
-            }
-        } catch (Throwable $e) {
-            // ignore
-        }
-        return false;
     }
 
     public function logout(): void
@@ -101,8 +86,8 @@ class AuthController
                 $current = (string)($_POST['current_password'] ?? '');
                 $new     = (string)($_POST['new_password'] ?? '');
                 $confirm = (string)($_POST['confirm_password'] ?? '');
-                if (strlen($new) < 6) {
-                    $error = 'New password must be at least 6 characters.';
+                if (strlen($new) < 12) {
+                    $error = 'New password must be at least 12 characters.';
                 } elseif ($new !== $confirm) {
                     $error = 'New passwords do not match.';
                 } else {
@@ -137,8 +122,8 @@ class AuthController
             if (!csrf_check()) { $error = 'Invalid CSRF token.'; }
             else {
                 $email = trim((string)($_POST['email'] ?? ''));
-                if ($email === '') {
-                    $error = 'Please provide an email address.';
+                if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                    $error = 'Please provide a valid email address.';
                 } else {
                     $sent = $this->requestReset($email);
                 }
@@ -154,14 +139,17 @@ class AuthController
 
     public function resetPassword(): void
     {
-        $token = $_GET['token'] ?? $_POST['token'] ?? '';
+        $submittedToken = $_GET['token'] ?? $_POST['token'] ?? '';
+        $token = is_string($submittedToken) && preg_match('/^[a-f0-9]{64}$/i', $submittedToken)
+            ? $submittedToken
+            : '';
         $error = '';
         if ($token === '') {
             $error = 'Invalid reset link.';
         } else {
             $pdo = db();
             $stmt = $pdo->prepare("SELECT * FROM password_resets WHERE token = ? AND expires_at > NOW() ORDER BY id DESC LIMIT 1");
-            $stmt->execute([$token]);
+            $stmt->execute([hash('sha256', $token)]);
             $reset = $stmt->fetch();
             if (!$reset) {
                 $error = 'This reset link is invalid or has expired.';
@@ -171,8 +159,8 @@ class AuthController
                     else {
                         $new = (string)($_POST['new_password'] ?? '');
                         $confirm = (string)($_POST['confirm_password'] ?? '');
-                        if (strlen($new) < 6) {
-                            $error = 'New password must be at least 6 characters.';
+                        if (strlen($new) < 12) {
+                            $error = 'New password must be at least 12 characters.';
                         } elseif ($new !== $confirm) {
                             $error = 'Passwords do not match.';
                         } else {
@@ -213,6 +201,19 @@ class AuthController
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
+    private function clearFailedLogins(string $key): void
+    {
+        db()->prepare("DELETE FROM login_attempts WHERE login_key=?")->execute([$key]);
+    }
+
+    private function loginView(string $role): void
+    {
+        $pageTitle = 'Login';
+        $error = 'Too many failed login attempts. Please try again in 15 minutes.';
+        $identifier = '';
+        require dirname(__DIR__) . '/views/auth/login.php';
+    }
+
     private function authenticate(string $role, string $identifier, string $password): array
     {
         $pdo = db();
@@ -327,6 +328,14 @@ class AuthController
     private function requestReset(string $email): bool
     {
         $pdo = db();
+        $email = strtolower(trim($email));
+        $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+        $ipKey = 'reset-ip|' . hash('sha256', $ip);
+        $emailKey = 'reset-email|' . hash('sha256', $email);
+        if (!consume_rate_limit($ipKey, 5, 900) || !consume_rate_limit($emailKey, 5, 900)) {
+            return true;
+        }
+
         $stmt = $pdo->prepare("SELECT id FROM users WHERE email = ?");
         $stmt->execute([$email]);
         $u = $stmt->fetch();
@@ -334,33 +343,50 @@ class AuthController
             // Don't reveal existence
             return true;
         }
-        $token = bin2hex(random_bytes(24));
+        $token = bin2hex(random_bytes(32));
+        $tokenHash = hash('sha256', $token);
         $expires = date('Y-m-d H:i:s', time() + 3600);
+        $pdo->prepare("DELETE FROM password_resets WHERE email = ?")->execute([$email]);
         $pdo->prepare("INSERT INTO password_resets (email, token, expires_at) VALUES (?, ?, ?)")
-            ->execute([$email, $token, $expires]);
+            ->execute([$email, $tokenHash, $expires]);
 
         $link = url('index.php?action=reset-password&token=' . $token);
         $body = "Hello,\n\nUse the following link to reset your SMEIC account password. It expires in 1 hour.\n\n$link\n\nIf you did not request this, please ignore this email.";
-        // Phpmailer with logging fallback
-        $this->sendMail($email, 'SMEIC Password Reset', $body);
+        if (!$this->sendMail($email, 'SMEIC Password Reset', $body)) {
+            $pdo->prepare("DELETE FROM password_resets WHERE token = ?")->execute([$tokenHash]);
+        }
         return true;
     }
 
-    private function sendMail(string $to, string $subject, string $body): void
+    private function sendMail(string $to, string $subject, string $body): bool
     {
-        // Log to file as a stub
-        if (!is_dir(LOG_PATH)) { @mkdir(LOG_PATH, 0777, true); }
-        $logLine = "[" . date('Y-m-d H:i:s') . "] To: $to | Subject: $subject | Body: $body" . PHP_EOL;
-        @file_put_contents(LOG_PATH . 'mail.log', $logLine, FILE_APPEND);
-        // Try PHPMailer if available
-        if (class_exists('\\PHPMailer\\PHPMailer\\PHPMailer')) {
-            try {
-                $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
-                // $mail->isSMTP(); $mail->Host = 'localhost'; etc.
-                // $mail->send();
-            } catch (Throwable $e) {
-                app_log('mail send failed: ' . $e->getMessage());
-            }
+        if (!class_exists('\\PHPMailer\\PHPMailer\\PHPMailer')) {
+            app_log('Password reset email not sent because PHPMailer is unavailable.');
+            return false;
+        }
+
+        try {
+            $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+            $mail->isSMTP();
+            $mail->Host = (string)getenv('SMEIC_SMTP_HOST');
+            $mail->SMTPAuth = true;
+            $mail->Username = (string)getenv('SMEIC_SMTP_USER');
+            $mail->Password = (string)getenv('SMEIC_SMTP_PASS');
+            $secureMode = strtolower((string)(getenv('SMEIC_SMTP_SECURE') ?: 'tls'));
+            $mail->SMTPSecure = $secureMode === 'ssl'
+                ? \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS
+                : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+            $mail->Port = (int)(getenv('SMEIC_SMTP_PORT') ?: 587);
+            $mail->CharSet = 'UTF-8';
+            $mail->setFrom((string)getenv('SMEIC_SMTP_FROM'), (string)(getenv('SMEIC_SMTP_FROM_NAME') ?: APP_NAME));
+            $mail->addAddress($to);
+            $mail->Subject = $subject;
+            $mail->Body = $body;
+            $mail->send();
+            return true;
+        } catch (Throwable $e) {
+            app_log('Password reset email delivery failed: ' . $e->getMessage());
+            return false;
         }
     }
 

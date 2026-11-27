@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 <div align="center">
 
 # SMEIC
@@ -60,13 +59,13 @@ Built with **pure PHP** (no framework), **MySQL**, and **TailwindCSS**, SMEIC is
 | **4 Role-Based Dashboards** | Admin, Student, Parent, Canteen Staff — each with tailored KPIs and charts |
 | **Digital Wallet System** | Atomic fund transfers, top-ups, and real-time balance tracking |
 | **Live Order Tracking** | Visual timeline from Pending → Accepted → Preparing → Ready → Picked Up |
-| **QR Code Pickup Tokens** | 6-digit cryptographically secure tokens with offline QR generation |
+| **Pickup Tokens** | 6-digit cryptographically secure tokens verified by canteen staff |
 | **3-Minute Pickup Reminders** | Automatic notifications when food is ready but uncollected |
 | **CSV & PDF Export** | Admin reports exportable in multiple formats |
 | **In-App Notifications** | Real-time notification polling with toast alerts and bell badge |
 | **Atomic Financial Operations** | `SELECT ... FOR UPDATE` row locks + PDO transactions for wallet integrity |
 | **Enterprise-Grade Security** | CSRF, XSS prevention, bcrypt passwords, prepared statements, security headers |
-| **Zero Framework Dependencies** | Runs on any shared hosting with PHP 8.0+ and MySQL |
+| **Zero Framework Dependencies** | Runs on PHP 8.5+ and MySQL |
 
 ---
 
@@ -75,9 +74,9 @@ Built with **pure PHP** (no framework), **MySQL**, and **TailwindCSS**, SMEIC is
 ### Prerequisites
 
 - **XAMPP** (or any Apache + MySQL + PHP setup)
-- **PHP 8.0** or higher
-- **MySQL 5.7+** / MariaDB 10.3+
-- **Composer** (optional — for PDF/QR features)
+- **PHP 8.5** or higher
+- **MySQL 8.0+** / MariaDB 10.6+
+- **Composer** (required for production mail delivery and PDF reports)
 
 ### Installation
 
@@ -101,46 +100,31 @@ Open [http://localhost/phpmyadmin](http://localhost/phpmyadmin) in your browser:
 2. Click **Choose File** and select `database.sql` from the project root
 3. Click **Go** to import
 
-This creates the `smeic_canteen` database with all 19 tables and seed data.
+This creates the application schema without dropping an existing database or adding demo accounts. Use a new, empty database.
 
 Alternatively, use the command line:
 ```bash
-mysql -u root < database.sql
+mysql -u <database-admin> < database.sql
 ```
 
-**Step 4: Generate password hashes (one-time)**
-
-Open [http://localhost/SMEIC/public/generate_hashes.php](http://localhost/SMEIC/public/generate_hashes.php) in your browser. This sets real bcrypt hashes for all default demo accounts so the login credentials work.
-
-**Step 5: Install Composer dependencies (optional)**
+**Step 4: Install locked Composer dependencies**
 
 ```bash
 cd C:\xampp\htdocs\SMEIC
-C:\xampp\php\php.exe C:\xampp\composer\composer.phar install
+composer install --no-dev --prefer-dist --optimize-autoloader
 ```
 
-This installs `dompdf` (PDF export), `phpmailer` (email), and `chillerlan/php-qrcode` (offline QR codes). The app works without them — it gracefully falls back to CSV for PDFs and an online QR API.
+This installs the locked PDF and SMTP-mail dependencies. Commit and deploy `composer.lock`; production installs should use `composer install`, not `composer update`.
 
-**Step 6: Launch the application**
+**Step 5: Launch the application**
 
 Open [http://localhost/SMEIC/public/](http://localhost/SMEIC/public/) in your browser.
 
-> **Note:** Default database credentials are XAMPP defaults — host `127.0.0.1`, user `root`, password empty. If yours differ, update `config/database.php`.
+> **Local development only:** the app defaults to XAMPP database settings. Production requires explicit environment variables and rejects the MySQL `root` account.
 
 ---
 
-## Default Accounts
-
-All accounts force a password change on first login for security.
-
-| Role | Login ID | Password |
-|---|---|---|
-| **Admin** | `admin@canteen.com` | `Admin@123` |
-| **Student** | `S10001` (or `S10002`) | `Student@123` |
-| **Parent** | `P10001` (or `P10002`) | `Parent@123` |
-| **Canteen Staff** | `canteen@canteen.com` | `Canteen@123` |
-
-After logging in with the default password, you will be redirected to set a new password before accessing the dashboard.
+No sample accounts or default passwords are bundled. Create accounts through the application's administrator workflows.
 
 ---
 
@@ -162,12 +146,12 @@ After logging in with the default password, you will be redirected to set a new 
 
 ### Student Experience
 
-- **Smart Dashboard** — Wallet balance, monthly spending, behavior score, low-balance warnings (threshold: ₹50)
+- **Smart Dashboard** — Wallet balance, monthly spending, behavior score, low-balance warnings (threshold: Rs. 50)
 - **Menu Browsing** — Category filters (Veg / Non-Veg / Snacks / Drinks / Desserts), search, daily special banner
 - **AJAX Cart** — Add-to-cart with live badge updates, quantity controls, wallet balance check
 - **Atomic Checkout** — Secure order placement with wallet deduction, transaction recording, and instant notifications
 - **Live Order Tracking** — Visual timeline showing real-time order status
-- **QR Pickup Token** — 6-digit token with QR code (offline via `chillerlan/php-qrcode` or online fallback)
+- **Pickup Token** — 6-digit secure token verified by canteen staff
 - **Transaction History** — Complete wallet transaction log
 - **Notifications** — Real-time in-app notifications with 10-second polling
 - **Order Feedback** — 1-5 star rating with comment on completed orders
@@ -187,7 +171,7 @@ After logging in with the default password, you will be redirected to set a new 
 
 - **Operations Dashboard** — Today's earnings, orders completed, pending count, monthly chart, top 5 selling items
 - **Order Processing** — Accept orders (with prep time estimate), mark ready, mark picked up, cancel with auto-refund
-- **Token Verification** — QR scan or manual 6-digit token entry with rate limiting (5 attempts per 15 minutes)
+- **Token Verification** — Staff verifies a 6-digit token with rate limiting (5 attempts per 15 minutes)
 - **Menu Management** — Full CRUD with image upload (validated MIME type, size, and dimensions)
 - **Daily Specials** — Highlight one menu item per day (auto-deactivates previous)
 - **Earnings Reports** — Today, 7-day, and 30-day breakdowns
@@ -234,7 +218,7 @@ Controller Method
 
 ### Design Principles
 
-- **No Framework** — Pure PHP 8.0+ for maximum portability and zero learning curve
+- **No Framework** — Pure PHP 8.5+ for maximum portability and zero learning curve
 - **Convention over Configuration** — One controller per role, one view file per page
 - **Security by Default** — Prepared statements, CSRF, XSS prevention, role guards on every method
 - **Atomic Operations** — Database transactions with row-level locks for all financial operations
@@ -248,7 +232,7 @@ Controller Method
 SMEIC/
 │
 ├── config/                          # Application configuration (NOT web-accessible)
-│   ├── constants.php                # App name, URLs, paths, thresholds, currency (₹)
+│   ├── constants.php                # App name, URLs, paths, thresholds, currency (Rs.)
 │   ├── database.php                 # PDO database connection singleton
 │   └── functions.php                # All global helper functions (394 lines)
 │
@@ -269,7 +253,6 @@ SMEIC/
 │
 ├── public/                          # Web root — only this folder is HTTP-accessible
 │   ├── index.php                    # Front controller / router (348 lines)
-│   ├── generate_hashes.php          # One-time password hash generator
 │   ├── assets/
 │   │   ├── css/style.css            # Custom CSS design system (1,276 lines)
 │   │   ├── js/app.js                # AJAX helper, toasts, password toggle
@@ -284,10 +267,10 @@ SMEIC/
 │       ├── get-order-status.php     # Live order status
 │       └── ...                      # Other API endpoints
 │
-├── database.sql                     # Complete schema + seed data (378 lines)
+├── database.sql                     # Schema only; no demo accounts or sample data
+├── scripts/                         # CLI-only production admin/migration tools
 ├── composer.json                    # PHP dependencies
 ├── .htaccess                        # Root access control rules
-├── backend.txt                      # Detailed backend documentation
 └── README.md                        # This file
 ```
 
@@ -295,7 +278,7 @@ SMEIC/
 
 ## Database Schema
 
-The database `smeic_canteen` contains **19 tables** built on MySQL/InnoDB:
+The database `smeic_canteen` contains **21 tables** built on MySQL/InnoDB:
 
 ### Core Tables
 
@@ -336,6 +319,7 @@ The database `smeic_canteen` contains **19 tables** built on MySQL/InnoDB:
 | `behavioral_scores` | Audit trail of behavior score changes |
 | `staff_activity_log` | Canteen staff activity tracking |
 | `token_verification_log` | Pickup token verification audit |
+| `login_attempts` | Persistent login, reset, and token rate-limit counters |
 
 ---
 
@@ -359,7 +343,7 @@ The database `smeic_canteen` contains **19 tables** built on MySQL/InnoDB:
 2. **Accepted** — Canteen staff acknowledges the order with prep time estimate
 3. **Preparing** — Food is being prepared
 4. **Ready** — Food is done; student receives notification; 3-minute pickup reminder timer starts
-5. **Picked Up** — Student collects food (verified via QR token or manual entry)
+5. **Picked Up** — Canteen staff verifies the token when the student collects food
 6. **Cancelled** — Available at any stage before pickup; full refund issued to student wallet
 
 **3-Minute Pickup Reminder:**
@@ -432,7 +416,7 @@ All page routes go through `public/index.php?action=<route>`.
 | `student/checkout` | Order confirmation |
 | `student/orders` | Order history |
 | `student/order-tracking` | Live order status timeline |
-| `student/token` | QR code / pickup token |
+| `student/token` | Active pickup token |
 | `student/transactions` | Wallet transaction history |
 | `student/notifications` | Notification feed |
 | `student/feedback` | Rate completed orders |
@@ -481,8 +465,8 @@ All page routes go through `public/index.php?action=<route>`.
 | Constant | Default | Description |
 |---|---|---|
 | `APP_NAME` | `SMEIC - School Canteen` | Application name |
-| `BASE_URL` | `http://localhost/SMEIC/public` | Base URL for the application |
-| `CURRENCY` | `₹` | Currency symbol (Indian Rupee) |
+| `BASE_URL` | `http://localhost/SMEIC/public` | Base URL; production must use HTTPS |
+| `CURRENCY` | `Rs.` | Currency symbol (Nepali Rupee) |
 | `SESSION_NAME` | `SMEIC_SESSID` | PHP session cookie name |
 | `SESSION_LIFETIME` | `14400` (4 hours) | Session timeout in seconds |
 | `TOKEN_LENGTH` | `6` | Pickup token digits |
@@ -493,16 +477,9 @@ All page routes go through `public/index.php?action=<route>`.
 | `PICKUP_REMINDER_MAX` | `3` | Maximum reminder notifications |
 | `LOW_BALANCE_THRESHOLD` | `50` | Low balance warning threshold |
 
-### `config/database.php`
+### Production environment
 
-```php
-// Database connection (PDO singleton)
-host:     127.0.0.1
-database: smeic_canteen
-charset:  utf8mb4
-user:     root
-password: (empty for XAMPP defaults)
-```
+Set `SMEIC_ENV`, `SMEIC_BASE_URL`, `SMEIC_DB_HOST/NAME/USER/PASS`, and `SMEIC_SMTP_HOST/PORT/SECURE/USER/PASS/FROM` in the hosting provider's secret/environment settings. The application does not load `.env` files. Production startup fails closed unless the public HTTPS URL, database credentials, and SMTP settings are present; do not use the MySQL `root` account. Behind a TLS-terminating proxy, set `SMEIC_TRUSTED_HTTPS_PROXY=1` only if that proxy strips client-supplied forwarding headers and sets `X-Forwarded-Proto` itself. Configure the web server to populate `REMOTE_ADDR` with the verified client IP; the application does not trust `X-Forwarded-For` for rate limits.
 
 ---
 
@@ -511,15 +488,14 @@ password: (empty for XAMPP defaults)
 | Issue | Solution |
 |---|---|
 | "Database connection failed" | Ensure MySQL is running and `database.sql` was imported successfully |
-| "Invalid login" | Run `public/generate_hashes.php` once to set real bcrypt hashes for demo accounts |
-| Page keeps redirecting | User has `force_password_change=1` — visit `clear_force_change.php` or change password |
+| "Invalid login" | Verify the account credentials and reset a password through the database administrator |
+| Page keeps redirecting | User has `force_password_change=1` — complete the change-password flow |
 | "500 Internal Server Error" | Check `logs/php_error.log` for detailed error messages |
-| QR code shows broken image | Install Composer dependencies (`composer install`) or ensure internet access for online QR fallback |
-| PDF export downloads HTML file | `dompdf` is missing — run `composer install` |
-| Image upload fails | Ensure `public/assets/uploads/menu/` is writable (right-click → Properties → Security → Allow Modify) |
+| PDF export downloads HTML file | Run `composer install` using the committed lockfile |
+| Image upload fails | Grant write access to `public/assets/uploads/menu/` for the PHP/Apache service account only |
 | Sidebar doesn't collapse on mobile | Use a modern browser; toggle button appears below 768px viewport width |
-| Reset link not received | In demo mode, reset emails are written to `logs/mail.log` — open that file for the link |
-| Force password change keeps redirecting | Log in with the default password once, then you'll be directed to the change-password screen |
+| Reset link not received | Check SMTP host, port, TLS mode, credentials, and application error logs; reset tokens are never written to logs |
+| Force password change keeps redirecting | Set a new password through the protected change-password screen |
 
 ---
 
@@ -550,22 +526,24 @@ password: (empty for XAMPP defaults)
 
 ### Quick Deployment to Shared Hosting
 
-1. Purchase a domain and hosting plan (Hostinger, DigitalOcean, etc.)
-2. Upload `public/` contents to the document root (`public_html/`)
-3. Upload all other folders to a non-web-accessible location
-4. Create a MySQL database and import `database.sql`
-5. Update `config/database.php` with production credentials
-6. Update `config/constants.php` → `BASE_URL` to your public URL
-7. Run `generate_hashes.php` once, then **delete it** and `clear_force_change.php`
-8. Configure HTTPS with Let's Encrypt (free via certbot)
+1. Use PHP **8.5 or later**, a supported MySQL/MariaDB version, HTTPS, and Apache with `mod_rewrite`/`mod_headers` or equivalent server rules.
+2. Set the web server document root to the repository's `public/` directory. Keep `config/`, `controllers/`, `database/`, `logs/`, `scripts/`, `vendor/`, and `.git/` outside the web root where possible. Do not rely on `.htaccess` if `AllowOverride` is disabled.
+3. Create an empty database. Import `database.sql` with a temporary schema-administration account; it creates schema only and does not drop existing databases.
+4. For an existing installation, run `scripts/migrate.php` from CLI with a dedicated temporary migration account. After migration, use only a runtime account with `SELECT`, `INSERT`, `UPDATE`, and `DELETE` privileges.
+5. Run `composer install --no-dev --prefer-dist --optimize-autoloader` from the lockfile.
+6. Configure `SMEIC_ENV`, `SMEIC_BASE_URL`, `SMEIC_DB_*`, and `SMEIC_SMTP_*` in the hosting provider's secret store. Never commit production credentials.
+7. Create the first admin from CLI using `scripts/create_admin.php` and a unique password of at least 16 characters. Remove the one-time admin credential variables immediately afterward.
+8. Configure HTTPS redirects at the web server/proxy, verify secure cookies and HSTS, and confirm private files and logs return 403/404.
+9. Test mail-based password reset, admin login, all user roles, uploads, wallet transfers, order lifecycle, backups, and restore before public launch.
 
 ### Production Requirements
 
 ```
-PHP 8.1+ with extensions: pdo_mysql, mbstring, gd, intl, fileinfo
+PHP 8.5+ with extensions: pdo_mysql, mbstring, gd, intl, fileinfo, dom, zip
 MySQL 8.0+ or MariaDB 10.6+
 Apache with mod_rewrite OR Nginx + PHP-FPM
 HTTPS enabled
+SMTP service with STARTTLS or SMTPS
 ```
 
 ---
@@ -596,7 +574,3 @@ Developed with dedication and teamwork by:
 If you found this project helpful, please give it a ⭐ on GitHub!
 
 </div>
-=======
-# SMEIC
-A full-featured, role-based web application for managing school canteen operations — from menu browsing and food ordering by students, to wallet management by parents, to order processing by canteen staff, to full administrative oversight.
->>>>>>> 577ea610182b680d8ce44434a705cada8fdb6d2c

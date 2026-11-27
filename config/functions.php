@@ -3,7 +3,11 @@
 
 if (session_status() === PHP_SESSION_NONE) {
     session_name(SESSION_NAME);
-    $isSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (!empty($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443);
+    ini_set('session.use_strict_mode', '1');
+    ini_set('session.use_only_cookies', '1');
+    $isSecure = APP_ENV === 'production'
+        || (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (!empty($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443);
     session_set_cookie_params([
         'lifetime' => SESSION_LIFETIME,
         'path'     => '/',
@@ -20,11 +24,73 @@ function send_security_headers(): void
     if (headers_sent()) return;
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: SAMEORIGIN');
-    header('X-XSS-Protection: 1; mode=block');
     header('Referrer-Policy: strict-origin-when-cross-origin');
     header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()');
-    header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
+    if (APP_ENV === 'production') {
+        header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
+    }
     header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.tailwindcss.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
+}
+
+function validate_runtime_configuration(): void
+{
+    if (!in_array(APP_ENV, ['development', 'production'], true)) {
+        error_log('Invalid SMEIC_ENV value.');
+        http_response_code(500);
+        echo 'Application configuration error.';
+        exit;
+    }
+    if (APP_ENV !== 'production') return;
+
+    $required = [
+        'SMEIC_BASE_URL',
+        'SMEIC_DB_HOST',
+        'SMEIC_DB_NAME',
+        'SMEIC_DB_USER',
+        'SMEIC_DB_PASS',
+        'SMEIC_SMTP_HOST',
+        'SMEIC_SMTP_USER',
+        'SMEIC_SMTP_PASS',
+        'SMEIC_SMTP_FROM',
+    ];
+    foreach ($required as $name) {
+        $value = getenv($name);
+        if ($value === false || trim($value) === '') {
+            error_log('Missing required production environment variable: ' . $name);
+            http_response_code(500);
+            echo 'Application configuration error.';
+            exit;
+        }
+    }
+
+    $baseUrl = parse_url(BASE_URL);
+    $smtpPort = getenv('SMEIC_SMTP_PORT') ?: '587';
+    $smtpSecure = strtolower((string)(getenv('SMEIC_SMTP_SECURE') ?: 'tls'));
+    if (!$baseUrl || strtolower((string)($baseUrl['scheme'] ?? '')) !== 'https'
+        || empty($baseUrl['host'])
+        || strtolower((string)getenv('SMEIC_DB_USER')) === 'root'
+        || !filter_var((string)getenv('SMEIC_SMTP_FROM'), FILTER_VALIDATE_EMAIL)
+        || !ctype_digit((string)$smtpPort)
+        || (int)$smtpPort < 1
+        || (int)$smtpPort > 65535
+        || !in_array($smtpSecure, ['tls', 'ssl'], true)) {
+        error_log('Invalid production URL, database user, or mail sender configuration.');
+        http_response_code(500);
+        echo 'Application configuration error.';
+        exit;
+    }
+
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (!empty($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443);
+    $trustedProxyHttps = getenv('SMEIC_TRUSTED_HTTPS_PROXY') === '1'
+        && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+    if (PHP_SAPI !== 'cli' && !$https && !$trustedProxyHttps) {
+        $authority = $baseUrl['host'] . (isset($baseUrl['port']) ? ':' . $baseUrl['port'] : '');
+        $requestUri = (string)($_SERVER['REQUEST_URI'] ?? '/');
+        if ($requestUri === '' || $requestUri[0] !== '/') $requestUri = '/';
+        header('Location: https://' . $authority . $requestUri, true, 308);
+        exit;
+    }
 }
 
 /** Escape output */
@@ -162,7 +228,10 @@ function dt_fmt(?string $val, string $fmt = 'd M Y, h:i A'): string
 /** Log a message */
 function app_log(string $msg): void
 {
-    if (!is_dir(LOG_PATH)) { @mkdir(LOG_PATH, 0777, true); }
+    if (!is_dir(LOG_PATH) && !mkdir(LOG_PATH, 0750, true) && !is_dir(LOG_PATH)) {
+        error_log('Unable to create application log directory.');
+        return;
+    }
     error_log('[' . date('Y-m-d H:i:s') . '] ' . $msg . PHP_EOL, 3, LOG_PATH . 'app.log');
 }
 
@@ -344,41 +413,58 @@ function is_token_expired(?string $tokenGeneratedAt): bool
     return ($generated + (TOKEN_EXPIRY_HOURS * 3600)) < time();
 }
 
-/** Rate-limit check for token verification */
-function check_token_rate_limit(): array
+/** Atomically consume one rate-limit attempt. Storage errors fail the request closed. */
+function consume_rate_limit(string $key, int $maxAttempts, int $windowSeconds): bool
 {
-    $key = 'token_verify_attempts';
-    $timeKey = 'token_verify_first_attempt';
-    $attempts = (int)($_SESSION[$key] ?? 0);
-    $firstAttempt = (int)($_SESSION[$timeKey] ?? 0);
-
-    if ($firstAttempt > 0 && (time() - $firstAttempt) > TOKEN_VERIFY_LOCKOUT_SECONDS) {
-        $_SESSION[$key] = 0;
-        $_SESSION[$timeKey] = 0;
-        $attempts = 0;
+    if ($maxAttempts < 1 || $windowSeconds < 1) {
+        throw new InvalidArgumentException('Rate-limit thresholds must be positive.');
     }
 
-    return [
-        'allowed' => $attempts < TOKEN_VERIFY_MAX_ATTEMPTS,
-        'remaining' => max(0, TOKEN_VERIFY_MAX_ATTEMPTS - $attempts),
-    ];
-}
+    $pdo = db();
+    $window = $windowSeconds;
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare("INSERT INTO login_attempts (login_key, attempts, first_attempt, last_attempt)
+                       VALUES (?, 0, NOW(), NOW())
+                       ON DUPLICATE KEY UPDATE login_key=VALUES(login_key)")
+            ->execute([$key]);
+        $stmt = $pdo->prepare("SELECT attempts,
+                                      first_attempt <= DATE_SUB(NOW(), INTERVAL {$window} SECOND) AS expired
+                               FROM login_attempts WHERE login_key=? FOR UPDATE");
+        $stmt->execute([$key]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            throw new RuntimeException('Unable to read the rate-limit record.');
+        }
 
-/** Increment token verification attempt counter */
-function increment_token_rate_limit(): void
-{
-    $key = 'token_verify_attempts';
-    $timeKey = 'token_verify_first_attempt';
-    if (empty($_SESSION[$timeKey])) {
-        $_SESSION[$timeKey] = time();
+        $attempts = (int)$row['attempts'];
+        if ((int)$row['expired'] === 1) {
+            $attempts = 0;
+            $pdo->prepare("UPDATE login_attempts SET attempts=0, first_attempt=NOW(), last_attempt=NOW()
+                           WHERE login_key=?")->execute([$key]);
+        }
+        if ($attempts >= $maxAttempts) {
+            $pdo->commit();
+            return false;
+        }
+
+        $pdo->prepare("UPDATE login_attempts SET attempts=attempts+1, last_attempt=NOW()
+                       WHERE login_key=?")->execute([$key]);
+        $pdo->commit();
+        return true;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
     }
-    $_SESSION[$key] = (int)($_SESSION[$key] ?? 0) + 1;
 }
 
-/** Reset token verification rate limit after success */
+/** Reset token verification rate limit after successful verification */
 function reset_token_rate_limit(): void
 {
-    unset($_SESSION['token_verify_attempts'], $_SESSION['token_verify_first_attempt']);
+    $key = 'token_verify|' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    db()->prepare("DELETE FROM login_attempts WHERE login_key=?")->execute([$key]);
 }
 
 /** Log token verification attempt */

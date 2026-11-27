@@ -13,6 +13,9 @@ require_once dirname(__DIR__) . '/config/constants.php';
 require_once dirname(__DIR__) . '/config/database.php';
 require_once dirname(__DIR__) . '/config/functions.php';
 
+send_security_headers();
+validate_runtime_configuration();
+
 // Composer autoload (if installed). Fall back to a stub if vendor missing.
 if (is_file(dirname(__DIR__) . '/vendor/autoload.php')) {
     require_once dirname(__DIR__) . '/vendor/autoload.php';
@@ -141,10 +144,6 @@ switch ($action) {
     case 'student/order-tracking':
         require_once dirname(__DIR__) . '/controllers/StudentController.php';
         (new StudentController())->orderTracking();
-        break;
-    case 'student/pickup':
-        require_once dirname(__DIR__) . '/controllers/StudentController.php';
-        (new StudentController())->markPickedUp();
         break;
     case 'student/transactions':
         require_once dirname(__DIR__) . '/controllers/StudentController.php';

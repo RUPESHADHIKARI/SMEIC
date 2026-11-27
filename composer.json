@@ -3,10 +3,9 @@
     "description": "School Canteen Management System",
     "type": "project",
     "require": {
-        "php": ">=8.0",
-        "dompdf/dompdf": "^1.2",
-        "phpmailer/phpmailer": "^6.8",
-        "chillerlan/php-qrcode": "^4.3"
+        "php": ">=8.5",
+        "dompdf/dompdf": "^3.1",
+        "phpmailer/phpmailer": "^7.0"
     },
     "autoload": {
         "psr-4": {

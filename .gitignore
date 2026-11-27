@@ -1,0 +1,7 @@
+.env
+.env.*
+/vendor/
+/exports/
+/logs/*.log
+/logs/mail.log
+/database/demo_seed.sql

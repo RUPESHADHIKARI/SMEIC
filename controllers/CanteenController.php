@@ -51,7 +51,7 @@ class CanteenController
     {
         require_role(['canteen']);
         $pdo = db();
-        $todayEarnings = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status IN ('picked_up','ready','preparing','accepted') AND DATE(created_at)=CURDATE()")->fetchColumn();
+        $todayEarnings = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status='picked_up' AND DATE(created_at)=CURDATE()")->fetchColumn();
         $todayOrders   = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE DATE(created_at)=CURDATE()")->fetchColumn();
         $todayDone     = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE status='picked_up' AND DATE(created_at)=CURDATE()")->fetchColumn();
         $pending       = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE status IN ('pending','accepted','preparing')")->fetchColumn();
@@ -61,7 +61,7 @@ class CanteenController
         for ($i = 5; $i >= 0; $i--) {
             $m = date('Y-m', strtotime("-$i months"));
             $months[] = date('M', strtotime($m . '-01'));
-            $s = $pdo->prepare("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status IN ('picked_up','ready','preparing','accepted') AND DATE_FORMAT(created_at,'%Y-%m')=?");
+            $s = $pdo->prepare("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status='picked_up' AND DATE_FORMAT(created_at,'%Y-%m')=?");
             $s->execute([$m]);
             $vals[] = (float)$s->fetchColumn();
         }
@@ -80,7 +80,7 @@ class CanteenController
         document.addEventListener('DOMContentLoaded', function() {
             new Chart(document.getElementById('monthlyChart'), {
                 type: 'bar',
-                data: { labels: " . json_encode($months) . ", datasets: [{ label: 'Income (₹)', data: " . json_encode($vals) . ", backgroundColor: '#10b981', borderRadius: 6 }] },
+                data: { labels: " . json_encode($months) . ", datasets: [{ label: 'Income (Rs.)', data: " . json_encode($vals) . ", backgroundColor: '#10b981', borderRadius: 6 }] },
                 options: { responsive: true, plugins: { legend: { display: false } } }
             });
         });
@@ -120,7 +120,7 @@ class CanteenController
 
     public function acceptOrder(): void
     {
-        require_role(['canteen']);
+        $this->requirePermission('can_complete_orders');
         if (!csrf_check()) { flash_set('error', 'Invalid CSRF token.'); redirect(url('index.php?action=canteen/orders')); }
         $id = (int)($_POST['id'] ?? 0);
         $time = (int)($_POST['prep_time'] ?? 10);
@@ -128,7 +128,10 @@ class CanteenController
         $pdo = db();
         $pdo->prepare("UPDATE orders SET status='accepted', prepared_time_minutes=?, updated_at=NOW() WHERE id=? AND status='pending'")
             ->execute([$time, $id]);
-        if ($pdo->lastInsertId() || $pdo->query("SELECT ROW_COUNT()")->fetchColumn() > 0 || true) {
+        $stmt = $pdo->prepare("SELECT student_id, order_number FROM orders WHERE id=?");
+        $stmt->execute([$id]);
+        $o = $stmt->fetch();
+        if ($o) {
             // Notify student
             $s = $pdo->prepare("SELECT student_id, order_number FROM orders WHERE id=?");
             $s->execute([$id]);
@@ -141,7 +144,7 @@ class CanteenController
 
     public function markReady(): void
     {
-        require_role(['canteen']);
+        $this->requirePermission('can_complete_orders');
         if (!csrf_check()) { flash_set('error', 'Invalid CSRF token.'); redirect(url('index.php?action=canteen/orders')); }
         $id = (int)($_POST['id'] ?? 0);
         $pdo = db();
@@ -179,16 +182,17 @@ class CanteenController
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!csrf_check()) { $err = 'Invalid CSRF token.'; }
             else {
-                // Rate limiting check
-                $rateLimit = check_token_rate_limit();
-                if (!$rateLimit['allowed']) {
+                if (!consume_rate_limit(
+                    'token_verify|' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'),
+                    TOKEN_VERIFY_MAX_ATTEMPTS,
+                    TOKEN_VERIFY_LOCKOUT_SECONDS
+                )) {
                     $err = 'Too many verification attempts. Please wait 15 minutes before trying again.';
                     app_log('Token verification rate limit exceeded by staff_id=' . ($staff['id'] ?? 'unknown'));
                 } else {
                     $token = trim($_POST['token'] ?? '');
                     if (!preg_match('/^\d{6}$/', $token)) {
                         $err = 'Token must be a 6-digit number.';
-                        increment_token_rate_limit();
                     } else {
                         $pdo = db();
                         $stmt = $pdo->prepare("SELECT * FROM orders WHERE pickup_token = ?");
@@ -196,7 +200,6 @@ class CanteenController
                         $o = $stmt->fetch();
                         if (!$o) {
                             $err = 'Invalid token.';
-                            increment_token_rate_limit();
                             log_token_verification(0, $token, false, $staff['id'] ?? null);
                         } elseif ($o['status'] === 'picked_up') {
                             $msg = 'Order already picked up.';
@@ -206,7 +209,6 @@ class CanteenController
                             log_token_verification((int)$o['id'], $token, false, $staff['id'] ?? null);
                         } elseif ($o['status'] !== 'ready') {
                             $err = 'Order is not ready yet (status: ' . $o['status'] . ').';
-                            increment_token_rate_limit();
                             log_token_verification((int)$o['id'], $token, false, $staff['id'] ?? null);
                         } else {
                             $pdo->prepare("UPDATE orders SET status='picked_up', picked_up_at=NOW(), updated_at=NOW() WHERE id=?")->execute([$o['id']]);
@@ -249,6 +251,7 @@ class CanteenController
                             $err = 'Manager account cannot be deleted.';
                         } else {
                             $pdo->prepare("DELETE FROM canteen_staff WHERE id = ?")->execute([$id]);
+                            $pdo->prepare("DELETE FROM users WHERE ref_id = ? AND role = 'canteen'")->execute([$id]);
                             $pdo->prepare("DELETE FROM staff_activity_log WHERE staff_id = ?")->execute([$id]);
                             audit((int)$manager['user_id'], 'staff.delete', 'Deleted canteen staff id=' . $id);
                             $msg = 'Staff member deleted.';
@@ -267,6 +270,7 @@ class CanteenController
                         } else {
                             $newState = (int)!((int)$row['is_active']);
                             $pdo->prepare("UPDATE canteen_staff SET is_active = ? WHERE id = ?")->execute([$newState, $toggleId]);
+                            $pdo->prepare("UPDATE users SET is_active = ? WHERE ref_id = ? AND role = 'canteen'")->execute([$newState, $toggleId]);
                             $actionName = $newState ? 'Enabled' : 'Disabled';
                             $pdo->prepare("INSERT INTO staff_activity_log (staff_id, action, details) VALUES (?, ?, ?)")
                                 ->execute([$toggleId, 'toggle', $actionName . ' staff account']);
@@ -308,7 +312,9 @@ class CanteenController
                                     if ($password !== '') {
                                         $hash = password_hash($password, PASSWORD_BCRYPT);
                                         $pdo->prepare("UPDATE canteen_staff SET password=? WHERE id=?")->execute([$hash, $id]);
+                                        $pdo->prepare("UPDATE users SET password=?, email=? WHERE ref_id=? AND role='canteen'")->execute([$hash, $email, $id]);
                                     }
+                                    $pdo->prepare("UPDATE users SET email=? WHERE ref_id=? AND role='canteen'")->execute([$email, $id]);
                                     $pdo->prepare("INSERT INTO staff_activity_log (staff_id, action, details) VALUES (?, ?, ?)")
                                         ->execute([$id, 'update', 'Updated staff member']);
                                     audit((int)$manager['user_id'], 'staff.update', 'Updated canteen staff id=' . $id);
@@ -323,6 +329,8 @@ class CanteenController
                                     $pdo->prepare("INSERT INTO canteen_staff (full_name, email, phone, username, password, force_password_change, is_active, role, can_verify_tokens, can_complete_orders, can_view_pending_orders) VALUES (?,?,?,?,?,1,1,?,?,?,?)")
                                         ->execute([$name, $email, $phone, $username, $hash, $role, $canVerify, $canComplete, $canViewPending]);
                                     $newId = (int)$pdo->lastInsertId();
+                                    $pdo->prepare("INSERT INTO users (role, ref_id, email, password, force_password_change, is_active) VALUES ('canteen',?,?,?,?,1)")
+                                        ->execute([$newId, $email, $hash, 1]);
                                     $pdo->prepare("INSERT INTO staff_activity_log (staff_id, action, details) VALUES (?, ?, ?)")
                                         ->execute([$newId, 'create', 'Created staff member']);
                                     audit((int)$manager['user_id'], 'staff.create', 'Created canteen staff ' . $username);
@@ -356,7 +364,7 @@ class CanteenController
 
     public function cancelOrder(): void
     {
-        require_role(['canteen']);
+        $this->requirePermission('can_complete_orders');
         if (!csrf_check()) { flash_set('error', 'Invalid CSRF token.'); redirect(url('index.php?action=canteen/orders')); }
         $id = (int)($_POST['id'] ?? 0);
         $pdo = db();
@@ -402,7 +410,7 @@ class CanteenController
 
     public function menuSave(): void
     {
-        require_role(['canteen']);
+        $this->requirePermission('can_complete_orders');
         if (!csrf_check()) { flash_set('error', 'Invalid CSRF token.'); redirect(url('index.php?action=canteen/menu')); }
         $pdo = db();
         $id = (int)($_POST['id'] ?? 0);
@@ -428,7 +436,7 @@ class CanteenController
             $info = getimagesize($f['tmp_name']);
             if (!$info) { flash_set('error', 'Invalid image.'); redirect(url('index.php?action=canteen/menu')); }
             $imageName = uniqid('menu_', true) . '.' . $allowed[$mime];
-            if (!is_dir(MENU_UPLOAD_PATH)) { @mkdir(MENU_UPLOAD_PATH, 0777, true); }
+            if (!is_dir(MENU_UPLOAD_PATH)) { mkdir(MENU_UPLOAD_PATH, 0750, true); }
             if (!move_uploaded_file($f['tmp_name'], MENU_UPLOAD_PATH . $imageName)) {
                 $imageName = $_POST['existing_image'] ?? null;
             }
@@ -448,7 +456,7 @@ class CanteenController
 
     public function menuDelete(): void
     {
-        require_role(['canteen']);
+        $this->requirePermission('can_complete_orders');
         if (!csrf_check()) { flash_set('error', 'Invalid CSRF token.'); redirect(url('index.php?action=canteen/menu')); }
         $id = (int)($_POST['id'] ?? 0);
         if ($id > 0) {
@@ -460,7 +468,7 @@ class CanteenController
 
     public function dailySpecial(): void
     {
-        require_role(['canteen']);
+        $this->requireManager();
         $pdo = db();
         $msg = '';
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -486,10 +494,10 @@ class CanteenController
     {
         require_role(['canteen']);
         $pdo = db();
-        $today = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status IN ('picked_up','ready','preparing','accepted') AND DATE(created_at)=CURDATE()")->fetchColumn();
-        $week = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status IN ('picked_up','ready','preparing','accepted') AND created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)")->fetchColumn();
-        $month = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status IN ('picked_up','ready','preparing','accepted') AND MONTH(created_at)=MONTH(CURDATE()) AND YEAR(created_at)=YEAR(CURDATE())")->fetchColumn();
-        $rows = $pdo->query("SELECT DATE(created_at) AS d, COUNT(*) AS orders, SUM(total_amount) AS amount FROM orders WHERE status IN ('picked_up','ready','preparing','accepted') GROUP BY DATE(created_at) ORDER BY DATE(created_at) DESC LIMIT 30")->fetchAll();
+        $today = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status='picked_up' AND DATE(created_at)=CURDATE()")->fetchColumn();
+        $week = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status='picked_up' AND created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)")->fetchColumn();
+        $month = (float)$pdo->query("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status='picked_up' AND MONTH(created_at)=MONTH(CURDATE()) AND YEAR(created_at)=YEAR(CURDATE())")->fetchColumn();
+        $rows = $pdo->query("SELECT DATE(created_at) AS d, COUNT(*) AS orders, SUM(total_amount) AS amount FROM orders WHERE status='picked_up' GROUP BY DATE(created_at) ORDER BY DATE(created_at) DESC LIMIT 30")->fetchAll();
         $pageTitle = 'Earnings';
         render_with_layout('canteen/earnings', compact('pageTitle', 'today', 'week', 'month', 'rows'));
     }

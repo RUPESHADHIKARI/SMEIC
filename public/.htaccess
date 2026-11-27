@@ -1,10 +1,16 @@
-# /public/.htaccess — disable directory listing, allow direct file access
 Options -Indexes
 
-# Default index
 DirectoryIndex index.php
 
-# Deny access to sensitive files
-<FilesMatch "\.(env|sql|log|md|ini|yml|yaml)$">
+<FilesMatch "(^\.|\.env$|\.sql$|\.log$|\.md$|\.ini$|\.ya?ml$|\.lock$)">
     Require all denied
 </FilesMatch>
+
+<IfModule mod_headers.c>
+    Header onsuccess unset X-Content-Type-Options
+    Header onsuccess unset X-Frame-Options
+    Header onsuccess unset Referrer-Policy
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
